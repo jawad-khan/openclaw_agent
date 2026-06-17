@@ -1,0 +1,9 @@
+{
+  "urls": [
+    "https://example.com/about",
+    "https://example.com/services"
+  ],
+  "pdfs": [
+    "kb/documents/company-overview.pdf"
+  ]
+}

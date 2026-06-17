@@ -1,0 +1,58 @@
+{
+  "agents": {
+    "list": [
+      {
+        "id": "contactus-triage",
+        "name": "Contact-Us Triage",
+        "workspace": "/Users/apple/workspsce/openclaw_agent/workspace",
+        "model": {
+          "primary": "ollama/llama3.2"
+        },
+        "skills": [
+          "contactus-triage",
+          "contactus-kb",
+          "contactus-info-layer",
+          "contactus-gmail",
+          "gog"
+        ],
+        "tools": {
+          "alsoAllow": ["lobster"]
+        }
+      }
+    ]
+  },
+  "plugins": {
+    "entries": {
+      "ollama": { "enabled": true },
+      "lobster": { "enabled": true }
+    }
+  },
+  "skills": {
+    "load": {
+      "extraDirs": ["/Users/apple/workspsce/openclaw_agent/workspace/skills"]
+    }
+  },
+  "hooks": {
+    "enabled": true,
+    "allowRequestSessionKey": true,
+    "allowedSessionKeyPrefixes": ["hook:", "hook:gmail:"],
+    "gmail": {
+      "account": "YOUR_GMAIL@gmail.com",
+      "model": "ollama/llama3.2",
+      "thinking": "off",
+      "includeBody": true
+    }
+  },
+  "cron": {
+    "jobs": [
+      {
+        "name": "gmail-draft-replies",
+        "schedule": "*/5 * * * *",
+        "agentId": "contactus-triage",
+        "session": "isolated",
+        "message": "Run the lobster tool with action=run and pipeline=/Users/apple/workspsce/openclaw_agent/workflows/gmail-triage.lobster. Summarize how many Gmail drafts were created. Never send email — drafts only.",
+        "enabled": false
+      }
+    ]
+  }
+}

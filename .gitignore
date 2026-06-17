@@ -1,0 +1,11 @@
+.env
+data/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+dist/
+*.egg-info/
+.DS_Store
+*.sqlite3
+workspace/.openclaw/
