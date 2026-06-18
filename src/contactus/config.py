@@ -42,7 +42,41 @@ class Settings(BaseSettings):
     gmail_imap_mailbox: str = "INBOX"
     gmail_imap_search: str = "UNSEEN"
 
+    # Slack (polled via conversations.history)
+    slack_enabled: bool = False
+    slack_bot_token: str = ""
+    slack_channels: str = ""  # comma-separated channel IDs; empty = watch the bot's DMs
+    slack_review_channel: str = ""  # channel/DM ID to post draft notifications to
+
+    # WhatsApp Cloud API (inbound via webhook, outbound via Graph API)
+    whatsapp_enabled: bool = False
+    whatsapp_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_app_secret: str = ""  # optional, enables X-Hub-Signature-256 verification
+    whatsapp_review_recipient: str = ""  # phone number (wa_id) to send draft notifications to
+    whatsapp_graph_version: str = "v21.0"
+
     demo_mode: bool = False
+
+    def gmail_configured(self) -> bool:
+        provider = self.email_provider.lower()
+        if provider == "gmail_imap":
+            return bool(self.gmail_imap_user and self.gmail_imap_password)
+        if provider == "gmail":
+            return bool(self.gog_account)
+        return False
+
+    def slack_configured(self) -> bool:
+        return self.slack_enabled and bool(self.slack_bot_token)
+
+    def whatsapp_configured(self) -> bool:
+        return self.whatsapp_enabled and bool(
+            self.whatsapp_token and self.whatsapp_phone_number_id
+        )
+
+    def slack_channel_ids(self) -> list[str]:
+        return [c.strip() for c in self.slack_channels.split(",") if c.strip()]
 
 
 def get_settings() -> Settings:

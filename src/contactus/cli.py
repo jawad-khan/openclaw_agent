@@ -19,6 +19,8 @@ from contactus.triage import triage_batch, triage_gmail_id, triage_message
 app = typer.Typer(no_args_is_help=True, add_completion=False, name="contactus")
 kb_app = typer.Typer(no_args_is_help=True, name="kb")
 app.add_typer(kb_app, name="kb")
+drafts_app = typer.Typer(no_args_is_help=True, name="drafts")
+app.add_typer(drafts_app, name="drafts")
 
 console = Console()
 
@@ -38,34 +40,31 @@ def _print_json(data: object) -> None:
 
 @app.command("health")
 def health() -> None:
-    """Check Ollama and Gmail connectivity."""
+    """Check Ollama and each configured channel (Gmail, Slack, WhatsApp)."""
+    from contactus.channels.registry import all_channels
+
     settings = get_settings()
     client = OllamaClient(settings)
     ok = client.health()
-    gmail_status: dict[str, object] = {"email_provider": settings.email_provider}
-    if settings.email_provider.lower() == "gmail_imap":
-        from contactus.gmail_imap import imap_status
 
-        gmail_status["imap"] = imap_status(settings)
-    elif settings.email_provider.lower() == "gmail":
-        from contactus.gmail import gog_status
+    channels: dict[str, object] = {}
+    active_unhealthy = False
+    for channel in all_channels():
+        status = channel.status(settings)
+        channels[channel.name] = status
+        if channel.is_active(settings) and status.get("ok") is False:
+            active_unhealthy = True
 
-        gmail_status["gog"] = gog_status(settings)
     _print_json(
         {
             "ollama": ok,
             "host": settings.ollama_host,
             "model": settings.ollama_model,
             "demo_mode": settings.demo_mode,
-            **gmail_status,
+            "channels": channels,
         }
     )
-    imap_ok = (
-        gmail_status.get("imap", {}).get("ok", True)
-        if settings.email_provider.lower() == "gmail_imap"
-        else True
-    )
-    if not ok or not imap_ok:
+    if not ok or active_unhealthy:
         raise typer.Exit(code=1)
 
 
@@ -165,6 +164,8 @@ def approve_preview(
         if result.draft:
             previews.append(
                 {
+                    "draft_id": result.audit_id,
+                    "channel": result.message.channel,
                     "message_id": result.message.message_id,
                     "to": result.message.sender,
                     "subject": f"Re: {result.message.subject}",
@@ -172,6 +173,7 @@ def approve_preview(
                     "route": result.route.value,
                     "citations": result.citations,
                     "gmail_draft_id": result.gmail_draft_id,
+                    "draft_location": result.draft_location,
                 }
             )
     _print_json({"pending_approvals": previews, "count": len(previews)})
@@ -225,6 +227,61 @@ def demo_reset() -> None:
     if seen.exists():
         seen.unlink()
     console.print("Demo inbox reset.")
+
+
+@drafts_app.command("list")
+def drafts_list(
+    status: Annotated[
+        str | None,
+        typer.Option("--status", help="Filter by status: pending | sent | discarded"),
+    ] = None,
+) -> None:
+    """List queued draft replies across all channels."""
+    from contactus.review import list_drafts
+
+    _print_json(list_drafts(get_settings(), status=status))
+
+
+@drafts_app.command("show")
+def drafts_show(draft_id: str) -> None:
+    """Show a single queued draft (original message + proposed reply)."""
+    from contactus.review import get_draft
+
+    record = get_draft(get_settings(), draft_id)
+    if record is None:
+        console.print(f"Draft {draft_id} not found.")
+        raise typer.Exit(code=1)
+    _print_json(record)
+
+
+@drafts_app.command("send")
+def drafts_send(draft_id: str) -> None:
+    """Approve and send a queued draft on its channel (Slack/WhatsApp)."""
+    from contactus.review import send_draft
+
+    result = send_draft(get_settings(), draft_id)
+    _print_json(result)
+    if result.get("status") in {"not_found", "error"}:
+        raise typer.Exit(code=1)
+
+
+@drafts_app.command("discard")
+def drafts_discard(draft_id: str) -> None:
+    """Discard a queued draft so it is not sent."""
+    from contactus.review import discard
+
+    _print_json(discard(get_settings(), draft_id))
+
+
+@app.command("serve")
+def serve(
+    host: Annotated[str, typer.Option("--host", help="Bind host")] = "0.0.0.0",
+    port: Annotated[int, typer.Option("--port", help="Bind port")] = 8080,
+) -> None:
+    """Run the WhatsApp Cloud API webhook server (requires the [serve] extra)."""
+    from contactus.server import serve as run_serve
+
+    run_serve(host=host, port=port)
 
 
 def main() -> None:

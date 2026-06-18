@@ -1,18 +1,31 @@
 # Contact-Us Triage Agent
 
-An OpenClaw-powered system that watches inbound email, classifies messages, drafts grounded replies, and captures leads — **nothing sends without human approval**.
+An OpenClaw-powered system that watches inbound messages across **Gmail, Slack, and WhatsApp**, classifies them, drafts grounded replies, and captures leads — **nothing sends without human approval**.
 
 Built from [CONCEPT.md](./CONCEPT.md) · Full design: **[ARCHITECTURE.md](./ARCHITECTURE.md)**
 
 ---
 
-## What runs today
+## Channels
 
-| Path | Trigger | Controller | Gmail access | Status |
-|------|---------|------------|--------------|--------|
-| **IMAP watch** | OpenClaw cron every 3 min | `gmail-imap-watch.sh` → `contactus watch` | IMAP `imap.gmail.com` | **Active** |
-| **Gmail API** | Manual / Lobster | `contactus` CLI | `gog` OAuth | Optional |
-| **LLM agent** | Manual / Lobster | `contactus-triage` agent | CLI + Lobster | Optional |
+Each channel self-activates **only when its env vars are set** — an unconfigured channel is simply inactive. The triage core (`classify → route → draft`) is shared across all of them.
+
+| Channel | Intake | Reply delivery | Enabled by |
+|---------|--------|----------------|------------|
+| **Gmail** | IMAP poll (`contactus watch`, cron) | Native Gmail draft + review queue | `EMAIL_PROVIDER=gmail_imap` + IMAP creds |
+| **Slack** | `conversations.history` poll (`contactus watch`, cron) | Review queue → `contactus drafts send` | `SLACK_ENABLED=true` + `SLACK_BOT_TOKEN` |
+| **WhatsApp** | Webhook (`contactus serve`) | Review queue → `contactus drafts send` | `WHATSAPP_ENABLED=true` + token + phone id |
+
+All prepared replies are written to a **local review queue** (`data/drafts/<channel>/<id>.json`) as the source of truth, plus an optional notification to a review destination. Approve and send with `contactus drafts send <id>` (Gmail is reviewed/sent from the Gmail UI).
+
+```bash
+contactus health                 # shows which channels are active + healthy
+contactus watch --max 3          # poll Gmail + Slack, queue drafts
+contactus serve --port 8080      # WhatsApp webhook (needs the [serve] extra)
+contactus drafts list            # review queued drafts
+contactus drafts send <id>       # approve + deliver (Slack/WhatsApp)
+contactus drafts discard <id>
+```
 
 ---
 
@@ -80,6 +93,42 @@ contactus health                       # IMAP + Ollama check
 Review drafts in **Gmail → Drafts**.
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for full control-flow detail.
+
+---
+
+## Slack channel (polled)
+
+Watches Slack conversations the bot can see, triages, and queues drafts. Replies post via `chat.postMessage` only when you approve.
+
+```bash
+./scripts/setup-slack.sh        # prints the exact app + scope steps
+# Set SLACK_ENABLED=true, SLACK_BOT_TOKEN, SLACK_CHANNELS, SLACK_REVIEW_CHANNEL in .env
+contactus health                # slack -> ok: true
+contactus watch --max 3         # polls Gmail + Slack
+contactus drafts list
+contactus drafts send <id>      # posts the approved reply (threaded)
+```
+
+Scopes: `channels:history`, `groups:history`, `im:history`, `chat:write`, `users:read`. Invite the bot to each channel you want watched. Polled by `contactus watch` — no public URL needed.
+
+---
+
+## WhatsApp channel (webhook)
+
+WhatsApp Cloud API delivers inbound messages by **webhook** (it cannot be polled), so run the lightweight server and point the Cloud API webhook at it.
+
+```bash
+pip install -e ".[serve]"
+./scripts/setup-whatsapp.sh     # prints the Meta app + webhook steps
+# Set WHATSAPP_ENABLED=true, WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID,
+#     WHATSAPP_VERIFY_TOKEN, WHATSAPP_REVIEW_RECIPIENT in .env
+contactus serve --port 8080
+# Expose publicly (cloudflared/ngrok) and register https://<host>/webhook/whatsapp
+contactus drafts list
+contactus drafts send <id>      # sends via Graph API
+```
+
+Inbound messages are triaged on receipt and queued to `data/drafts/whatsapp/`; nothing sends until you approve.
 
 ---
 
@@ -164,10 +213,21 @@ contactus kb search "engagement model"
 ```
 openclaw_agent/
 ├── scripts/
-│   ├── gmail-imap-watch.sh        ★ cron orchestrator (IMAP path)
+│   ├── gmail-imap-watch.sh        ★ cron orchestrator (polls all channels)
 │   ├── setup-gmail-imap.sh
+│   ├── setup-slack.sh
+│   ├── setup-whatsapp.sh
 │   └── setup.sh
 ├── src/contactus/
+│   ├── channels/                  channel adapters (env-gated)
+│   │   ├── base.py                Channel base + registry contract
+│   │   ├── registry.py            active_channels() / pollable_channels()
+│   │   ├── gmail.py               IMAP poll + native Gmail draft
+│   │   ├── slack.py               conversations.history poll + postMessage
+│   │   └── whatsapp.py            webhook parse + Graph API send
+│   ├── review.py                  local draft review queue (deliver/list/send)
+│   ├── server.py                  WhatsApp webhook (FastAPI, [serve] extra)
+│   ├── triage.py                  classify → route → draft (channel-agnostic)
 │   ├── gmail_imap.py              IMAP poll + draft append
 │   └── …
 ├── workflows/                     Lobster pipelines
@@ -180,10 +240,11 @@ openclaw_agent/
 
 ## Security
 
-- Email body = **untrusted data** (prompt-injection defense)
-- **Draft-only** — script never clicks Send
-- Human reviews every draft in Gmail before sending
+- Inbound message body = **untrusted data** (prompt-injection defense), every channel
+- **Draft-only** — nothing sends without `contactus drafts send` (or a manual Gmail send)
+- All prepared replies land in the local review queue first (`data/drafts/<channel>/`)
 - Append-only audit: `data/audit/*.jsonl`
+- WhatsApp webhook optionally verifies `X-Hub-Signature-256` via `WHATSAPP_APP_SECRET`
 
 ---
 

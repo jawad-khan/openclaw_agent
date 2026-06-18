@@ -71,6 +71,8 @@ class TriageResult(BaseModel):
     escalated: bool = False
     escalation_reason: str | None = None
     gmail_draft_id: str | None = None
+    draft_location: str | None = None
+    draft_status: str | None = None
     audit_id: str = Field(default_factory=lambda: str(uuid4()))
 
 

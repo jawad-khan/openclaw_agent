@@ -1,6 +1,6 @@
 # Architecture & Control Flow
 
-How the Gmail draft watcher works — **who controls what**, and how data flows.
+How the multi-channel draft agent works — **who controls what**, and how data flows. Channels (Gmail, Slack, WhatsApp) each self-activate from env; the triage core is shared.
 
 > **Preview tip:** Cursor markdown preview does not render Mermaid diagrams. This doc uses **ASCII diagrams** that display in any viewer. For interactive Mermaid, open on GitHub or paste blocks into [mermaid.live](https://mermaid.live).
 
@@ -10,13 +10,23 @@ How the Gmail draft watcher works — **who controls what**, and how data flows.
 
 | Question | Answer |
 |----------|--------|
-| What triggers inbox watch? | **OpenClaw Cron** — every 3 minutes |
-| What controls the workflow? | **`gmail-imap-watch.sh`** → **`contactus watch`** |
-| How is mail fetched? | **IMAP** `imap.gmail.com:993` — full RFC822 body |
-| What drafts reply text? | **Ollama** via `contactus triage` |
-| What saves the Gmail draft? | **IMAP APPEND** to `[Gmail]/Drafts` — never Send |
-| Is Chrome required? | **No** |
-| Where does the human fit? | Review **Gmail → Drafts**, send manually |
+| What triggers intake? | **OpenClaw Cron** polls (`contactus watch`); WhatsApp pushes via webhook |
+| Which channels? | **Gmail** (IMAP poll), **Slack** (history poll), **WhatsApp** (Cloud API webhook) |
+| How does a channel turn on? | Only when its env vars are set — see `Settings.*_configured()` |
+| What drafts reply text? | **Ollama** via `contactus triage` (channel-agnostic) |
+| Where do drafts go? | **Local review queue** `data/drafts/<channel>/<id>.json` (+ Gmail native draft) |
+| How are replies sent? | `contactus drafts send <id>` (Slack/WhatsApp); Gmail sent from the UI |
+| Where does the human fit? | Review the queue / notifications, approve per draft — never auto-send |
+
+## Channels (env-gated)
+
+| Channel | Intake module | Active when |
+|---------|---------------|-------------|
+| `email` | `channels/gmail.py` → `gmail_imap.py` | `EMAIL_PROVIDER=gmail_imap` + IMAP creds |
+| `slack` | `channels/slack.py` (`conversations.history`) | `SLACK_ENABLED=true` + `SLACK_BOT_TOKEN` |
+| `whatsapp` | `channels/whatsapp.py` + `server.py` webhook | `WHATSAPP_ENABLED=true` + token + phone id |
+
+`channels/registry.py` exposes `active_channels()` / `pollable_channels()`. `contactus watch` polls all pollable channels; `deliver_draft()` in `review.py` queues every reply and dispatches native draft + review notification per channel.
 
 ---
 

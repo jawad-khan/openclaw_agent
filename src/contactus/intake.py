@@ -115,15 +115,19 @@ def poll_himalaya(settings: Settings, *, limit: int = 20) -> list[NormalizedMess
     return messages
 
 
+def _poll_demo(settings: Settings, *, limit: int) -> list[NormalizedMessage]:
+    seen = _load_seen(settings)
+    fresh = [m for m in DEMO_MESSAGES if m.message_id not in seen]
+    for message in fresh:
+        seen.add(message.message_id)
+    _save_seen(settings, seen)
+    return fresh[:limit]
+
+
 def poll_inbox(settings: Settings, *, limit: int = 20) -> list[NormalizedMessage]:
     provider = settings.email_provider.lower()
     if settings.demo_mode or provider == "demo":
-        seen = _load_seen(settings)
-        fresh = [m for m in DEMO_MESSAGES if m.message_id not in seen]
-        for message in fresh:
-            seen.add(message.message_id)
-        _save_seen(settings, seen)
-        return fresh[:limit]
+        return _poll_demo(settings, limit=limit)
     if provider == "gmail":
         from contactus.gmail import poll_gmail
 
@@ -133,3 +137,24 @@ def poll_inbox(settings: Settings, *, limit: int = 20) -> list[NormalizedMessage
 
         return poll_gmail_imap(settings, limit=limit)
     return poll_himalaya(settings, limit=limit)
+
+
+def poll_all(settings: Settings, *, limit: int = 20) -> list[NormalizedMessage]:
+    """Poll every active, pollable channel (Gmail IMAP, Slack). WhatsApp arrives via webhook."""
+    if settings.demo_mode or settings.email_provider.lower() == "demo":
+        return _poll_demo(settings, limit=limit)
+
+    import sys
+
+    from contactus.channels.base import ChannelNotSupported
+    from contactus.channels.registry import pollable_channels
+
+    messages: list[NormalizedMessage] = []
+    for channel in pollable_channels(settings):
+        try:
+            messages.extend(channel.poll(settings, limit=limit))
+        except ChannelNotSupported:
+            continue
+        except Exception as exc:  # one bad channel must not stop the others
+            print(f"[poll_all] {channel.name} poll failed: {exc}", file=sys.stderr)
+    return messages

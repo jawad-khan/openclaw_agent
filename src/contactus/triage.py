@@ -4,8 +4,9 @@ from contactus.audit import AuditLog
 from contactus.classify import classify_message, extract_entities
 from contactus.config import Settings, get_settings
 from contactus.draft import draft_reply
-from contactus.gmail_draft import _ensure_draft, _push_gmail_draft
+from contactus.gmail_draft import _ensure_draft
 from contactus.info_layer import InfoLayer
+from contactus.review import deliver_draft
 from contactus.kb.retrieve import search_kb
 from contactus.models import Intent, NormalizedMessage, RouteAction, TriageResult
 from contactus.ollama_client import OllamaClient
@@ -105,7 +106,7 @@ def triage_message(message: NormalizedMessage, settings: Settings | None = None)
         )
 
     _ensure_draft(result, message, settings)
-    _push_gmail_draft(result, message, settings, audit)
+    deliver_draft(result, message, settings, audit)
 
     return result
 
@@ -124,8 +125,8 @@ def triage_gmail_id(gmail_id: str, settings: Settings | None = None) -> TriageRe
 
 
 def triage_batch(settings: Settings | None = None, *, limit: int = 20) -> list[TriageResult]:
-    from contactus.intake import poll_inbox
+    from contactus.intake import poll_all
 
     settings = settings or get_settings()
-    messages = poll_inbox(settings, limit=limit)
+    messages = poll_all(settings, limit=limit)
     return [triage_message(message, settings) for message in messages]

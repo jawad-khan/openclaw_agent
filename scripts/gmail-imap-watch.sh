@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Poll Gmail via IMAP, triage with Ollama, save drafts (never send).
+# Poll every configured pollable channel (Gmail IMAP, Slack), triage with Ollama,
+# and queue drafts for review (never send). WhatsApp arrives via `contactus serve`.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,5 +16,5 @@ if [[ ! -x "$VENV" ]]; then
   exit 1
 fi
 
-echo "[gmail-imap-watch] Polling unread (max=$MAX) via IMAP…"
+echo "[watch] Polling configured channels (max=$MAX per channel)…"
 "$VENV" watch --max "$MAX" --json
